@@ -140,7 +140,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: SolixBLEConfigEntry) -> 
             _LOGGER.debug("Initial status poll failed: %s", e)
 
     await hass.config_entries.async_forward_entry_setups(
-        entry, [Platform.SENSOR, Platform.SWITCH, Platform.SELECT, Platform.NUMBER]
+        entry,
+        [
+            Platform.SENSOR,
+            Platform.BINARY_SENSOR,
+            Platform.SWITCH,
+            Platform.SELECT,
+            Platform.NUMBER,
+        ],
     )
 
     # Some devices (e.g. F2000, C1000) do not push every state change over
@@ -180,23 +187,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: SolixBLEConfigEntry) -> 
 async def async_unload_entry(hass: HomeAssistant, entry: SolixBLEConfigEntry) -> bool:
     """Unload a config entry."""
 
-    unload_ok_sensor = await hass.config_entries.async_forward_entry_unload(
-        entry, Platform.SENSOR
-    )
-    unload_ok_switch = await hass.config_entries.async_forward_entry_unload(
-        entry, Platform.SWITCH
-    )
-    unload_ok_select = await hass.config_entries.async_forward_entry_unload(
-        entry, Platform.SELECT
-    )
-    unload_ok_number = await hass.config_entries.async_forward_entry_unload(
-        entry, Platform.NUMBER
+    unload_ok = await hass.config_entries.async_unload_platforms(
+        entry,
+        [
+            Platform.SENSOR,
+            Platform.BINARY_SENSOR,
+            Platform.SWITCH,
+            Platform.SELECT,
+            Platform.NUMBER,
+        ],
     )
 
     await entry.runtime_data.disconnect()
 
     entry.runtime_data = None
 
-    return (
-        unload_ok_sensor and unload_ok_switch and unload_ok_select and unload_ok_number
-    )
+    return unload_ok
