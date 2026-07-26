@@ -44,6 +44,38 @@ async def async_setup_entry(
             )
         )
 
+    # Support for AC/DC output auto-off timers. Shown in minutes; the device
+    # works in seconds (scale=60). 0 means no timer.
+    if type(device) in [C1000, F2000]:
+        numbers.append(
+            SolixNumberEntity(
+                device,
+                "AC Output Timer",
+                "ac_output_timer",
+                "ac_timer_remaining",
+                "set_ac_timer",
+                min_value=0,
+                max_value=1440,
+                step=1,
+                unit="min",
+                scale=60,
+            )
+        )
+        numbers.append(
+            SolixNumberEntity(
+                device,
+                "DC Output Timer",
+                "dc_output_timer",
+                "dc_timer_remaining",
+                "set_dc_timer",
+                min_value=0,
+                max_value=1440,
+                step=1,
+                unit="min",
+                scale=60,
+            )
+        )
+
     async_add_entities(numbers)
 
 
@@ -65,6 +97,7 @@ class SolixNumberEntity(NumberEntity):
         max_value: float,
         step: float,
         unit: str | None = None,
+        scale: float = 1,
     ) -> None:
         """Initialize the device object. Does not connect.
 
@@ -77,11 +110,14 @@ class SolixNumberEntity(NumberEntity):
         :param max_value: Maximum settable value.
         :param step: Step size between settable values.
         :param unit: Unit of measurement, if any.
+        :param scale: Multiplier from the displayed value to the underlying
+            device value (e.g. 60 to show minutes for a seconds-based setting).
         """
         self._device = device
         self._address = device.address
         self._state_attribute = state_attribute
         self._set_function = getattr(device, set_function_attribute)
+        self._scale = scale
 
         self._attr_name = name
         self._attr_native_value = None
@@ -118,7 +154,7 @@ class SolixNumberEntity(NumberEntity):
         # telemetry and omits them, making the property read -1. Keep the last
         # known value in that case instead of blanking the entity.
         if state != -1:
-            self._attr_native_value = state
+            self._attr_native_value = round(state / self._scale)
 
     def _state_change_callback(self) -> None:
         """Run when device informs of state update. Updates local properties."""
@@ -128,7 +164,7 @@ class SolixNumberEntity(NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         """Set the value."""
-        await self._set_function(int(value))
+        await self._set_function(int(value * self._scale))
         # Reflect immediately; the device only echoes this back on an explicit
         # poll, which may be up to POLL_INTERVAL away.
         self._attr_native_value = value
