@@ -5,6 +5,22 @@ from enum import Enum
 DOMAIN = "solix_ble"
 
 
+####################
+# Options (per device) #
+####################
+
+# Whether to actively poll the device for state not pushed over passive
+# telemetry. Polling keeps the device awake, which some models never sleep
+# through - disable it to let the device sleep and save energy.
+CONF_ENABLE_POLLING = "enable_polling"
+CONF_POLL_INTERVAL = "poll_interval"
+
+DEFAULT_ENABLE_POLLING = True
+DEFAULT_POLL_INTERVAL = 30  # seconds
+MIN_POLL_INTERVAL = 10
+MAX_POLL_INTERVAL = 3600
+
+
 ###############
 # Port status #
 ###############

@@ -16,5 +16,17 @@
         "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
         "not_implemented": "This integration can only be setup via Bluetooth discovery. No devices have been found."
       }
+    },
+    "options": {
+      "step": {
+        "init": {
+          "title": "Polling options",
+          "description": "Polling actively refreshes settings that the device does not push on its own (e.g. display brightness/timeout, charge limit). It keeps the device awake, so disable it to let the device sleep and save energy - live values still update when they change.",
+          "data": {
+            "enable_polling": "Enable periodic polling",
+            "poll_interval": "Poll interval (seconds)"
+          }
+        }
+      }
     }
 }

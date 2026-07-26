@@ -28,17 +28,24 @@ from SolixBLE import (
     SolixBLEDevice,
 )
 
-from .const import Models
+from .const import (
+    CONF_ENABLE_POLLING,
+    CONF_POLL_INTERVAL,
+    DEFAULT_ENABLE_POLLING,
+    DEFAULT_POLL_INTERVAL,
+    Models,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
-# Interval for actively polling devices for state that is not reliably pushed
-# over passive telemetry (see the status-poll setup in async_setup_entry).
-# Polling reuses the existing BLE connection - it does not open new ones - so
-# the cost is airtime on that link rather than extra connections.
-POLL_INTERVAL = timedelta(seconds=30)
-
 type SolixBLEConfigEntry = ConfigEntry[SolixBLEDevice]
+
+
+async def _async_options_updated(
+    hass: HomeAssistant, entry: SolixBLEConfigEntry
+) -> None:
+    """Reload the entry when its options change so polling is reconfigured."""
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 def get_power_station_class(model: Models) -> SolixBLEDevice:
@@ -117,11 +124,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: SolixBLEConfigEntry) -> 
 
     entry.runtime_data = device
 
+    can_poll = hasattr(device, "get_status_update")
+    enable_polling = entry.options.get(CONF_ENABLE_POLLING, DEFAULT_ENABLE_POLLING)
+    poll_interval = entry.options.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL)
+
     # Poll once before entities are created so poll-only settings (display
     # brightness/timeout/on-off, charge limit, C1000 light) have their real
-    # value on first connect instead of showing "unknown" until the first
-    # periodic poll (up to POLL_INTERVAL later).
-    if hasattr(device, "get_status_update"):
+    # value on first connect instead of showing "unknown". This runs even when
+    # periodic polling is disabled - it is a single request at setup, so it
+    # does not keep the device awake, but it does populate initial state.
+    if can_poll:
         try:
             await device.get_status_update()
         except Exception as e:  # noqa: BLE001 - initial poll is best-effort
@@ -132,12 +144,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: SolixBLEConfigEntry) -> 
     )
 
     # Some devices (e.g. F2000, C1000) do not push every state change over
-    # passive telemetry - certain settings, and even physical on/off changes
-    # made on the unit, are only reflected when the device is explicitly
-    # polled. For any device that supports an explicit status poll, poll
-    # periodically so Home Assistant reflects live device state instead of only
-    # the last value commanded from HA.
-    if hasattr(device, "get_status_update"):
+    # passive telemetry - certain settings are only reflected when the device
+    # is explicitly polled. Periodic polling keeps those fresh, but it also
+    # keeps the device awake (wasting energy on models that would otherwise
+    # sleep), so it is user-configurable per device via the options flow and
+    # disabled here when turned off.
+    if can_poll and enable_polling:
         poll_state = {"running": False}
 
         async def _async_poll_status(_now) -> None:
@@ -154,8 +166,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: SolixBLEConfigEntry) -> 
                 poll_state["running"] = False
 
         entry.async_on_unload(
-            async_track_time_interval(hass, _async_poll_status, POLL_INTERVAL)
+            async_track_time_interval(
+                hass, _async_poll_status, timedelta(seconds=poll_interval)
+            )
         )
+
+    # Reload the entry when its options change so polling is reconfigured.
+    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
 
     return True
 

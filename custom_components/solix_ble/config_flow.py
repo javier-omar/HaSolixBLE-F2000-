@@ -11,15 +11,29 @@ from homeassistant.components.bluetooth.api import (
     async_ble_device_from_address,
     async_scanner_count,
 )
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
 from homeassistant.const import CONF_MAC, CONF_NAME
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry, selector
 from SolixBLE import Generic
 
 from . import get_power_station_class
-from .const import DOMAIN, Models
+from .const import (
+    CONF_ENABLE_POLLING,
+    CONF_POLL_INTERVAL,
+    DEFAULT_ENABLE_POLLING,
+    DEFAULT_POLL_INTERVAL,
+    DOMAIN,
+    MAX_POLL_INTERVAL,
+    MIN_POLL_INTERVAL,
+    Models,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -66,6 +80,12 @@ class SolixBLEConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         """Initialize the config flow."""
         self._discovery_info: bluetooth.BluetoothServiceInfoBleak | None = None
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> SolixBLEOptionsFlow:
+        """Return the options flow handler."""
+        return SolixBLEOptionsFlow()
 
     async def async_step_bluetooth(
         self, discovery_info: bluetooth.BluetoothServiceInfoBleak
@@ -138,6 +158,44 @@ class SolixBLEConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_MAC: self._discovery_info.address,
             },
         )
+
+
+class SolixBLEOptionsFlow(OptionsFlow):
+    """Handle options for a configured SolixBLE device."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Manage the polling options."""
+        if user_input is not None:
+            return self.async_create_entry(title="", data=user_input)
+
+        options = self.config_entry.options
+        schema = vol.Schema(
+            {
+                vol.Required(
+                    CONF_ENABLE_POLLING,
+                    default=options.get(
+                        CONF_ENABLE_POLLING, DEFAULT_ENABLE_POLLING
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Required(
+                    CONF_POLL_INTERVAL,
+                    default=options.get(
+                        CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=MIN_POLL_INTERVAL,
+                        max=MAX_POLL_INTERVAL,
+                        step=5,
+                        unit_of_measurement="s",
+                        mode=selector.NumberSelectorMode.BOX,
+                    )
+                ),
+            }
+        )
+        return self.async_show_form(step_id="init", data_schema=schema)
 
 
 class CannotConnect(HomeAssistantError):
