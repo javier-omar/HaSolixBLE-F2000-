@@ -384,7 +384,7 @@ async def async_setup_entry(
         )
 
     # DC Timer
-    if type(device) in [C300, C300DC, F2000]:
+    if type(device) in [C300, C300DC, C1000, F2000]:
         sensors.append(
             SolixSensorEntity(
                 device,
