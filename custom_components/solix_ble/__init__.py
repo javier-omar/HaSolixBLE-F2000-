@@ -4,12 +4,17 @@ import logging
 from datetime import timedelta
 
 from homeassistant.components.bluetooth import (
+    BluetoothCallbackMatcher,
+    BluetoothChange,
+    BluetoothScanningMode,
+    BluetoothServiceInfoBleak,
     async_ble_device_from_address,
+    async_register_callback,
     async_scanner_count,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.event import async_track_time_interval
 from SolixBLE import (
@@ -33,6 +38,7 @@ from .const import (
     CONF_POLL_INTERVAL,
     DEFAULT_ENABLE_POLLING,
     DEFAULT_POLL_INTERVAL,
+    DOMAIN,
     Models,
 )
 
@@ -40,12 +46,56 @@ _LOGGER = logging.getLogger(__name__)
 
 type SolixBLEConfigEntry = ConfigEntry[SolixBLEDevice]
 
+# Key under hass.data holding, per entry_id, the cancel callback for a pending
+# "reload when the device is next seen advertising" bluetooth listener.
+_RELOAD_LISTENERS = f"{DOMAIN}_reload_listeners"
+
 
 async def _async_options_updated(
     hass: HomeAssistant, entry: SolixBLEConfigEntry
 ) -> None:
     """Reload the entry when its options change so polling is reconfigured."""
     await hass.config_entries.async_reload(entry.entry_id)
+
+
+@callback
+def _async_cancel_reload_listener(hass: HomeAssistant, entry_id: str) -> None:
+    """Cancel any pending reload-on-advertisement listener for this entry."""
+    cancel = hass.data.get(_RELOAD_LISTENERS, {}).pop(entry_id, None)
+    if cancel is not None:
+        cancel()
+
+
+@callback
+def _async_reload_when_seen(
+    hass: HomeAssistant, entry: SolixBLEConfigEntry, address: str
+) -> None:
+    """Reload the entry as soon as the device is next seen advertising.
+
+    When the device is offline at setup we would otherwise wait out HA's
+    setup-retry backoff (which grows to minutes). These power stations are only
+    connectable for a couple of seconds when they advertise, so we register a
+    one-shot bluetooth callback and reload immediately on the advertisement -
+    firing a connection attempt right when the device is reachable.
+    """
+    listeners = hass.data.setdefault(_RELOAD_LISTENERS, {})
+    if entry.entry_id in listeners:
+        return  # already waiting
+
+    @callback
+    def _on_advertisement(
+        service_info: BluetoothServiceInfoBleak, change: BluetoothChange
+    ) -> None:
+        _LOGGER.debug("%s seen advertising; reloading to (re)connect", address)
+        _async_cancel_reload_listener(hass, entry.entry_id)
+        hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    listeners[entry.entry_id] = async_register_callback(
+        hass,
+        _on_advertisement,
+        BluetoothCallbackMatcher(address=address, connectable=True),
+        BluetoothScanningMode.PASSIVE,
+    )
 
 
 def get_power_station_class(model: Models) -> SolixBLEDevice:
@@ -86,6 +136,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: SolixBLEConfigEntry) -> 
     address = entry.unique_id.upper()
     model = Models(entry.data["model"])
 
+    # A previous failed attempt may have left a reload-on-advertisement listener
+    # waiting; drop it now that we're actively attempting setup again.
+    _async_cancel_reload_listener(hass, entry.entry_id)
+
     ble_device = async_ble_device_from_address(hass, address, connectable=True)
 
     if ble_device is None:
@@ -96,6 +150,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: SolixBLEConfigEntry) -> 
             raise ConfigEntryNotReady(
                 "No Bluetooth scanners are available to search for the device."
             )
+        # Reload the moment the device is next seen advertising, rather than
+        # waiting out the growing setup-retry backoff.
+        _async_reload_when_seen(hass, entry, address)
         raise ConfigEntryNotReady("The device was not found.")
 
     DeviceClass = get_power_station_class(model)
@@ -186,6 +243,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: SolixBLEConfigEntry) -> 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SolixBLEConfigEntry) -> bool:
     """Unload a config entry."""
+
+    _async_cancel_reload_listener(hass, entry.entry_id)
 
     unload_ok = await hass.config_entries.async_unload_platforms(
         entry,
